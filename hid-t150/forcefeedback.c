@@ -12,15 +12,15 @@ static void t150_ff_free_urb(struct urb *urb)
  * @param buffer_size how large alloc the urb
  * @returns a ptr to URB if no error, 0 otherwise
  */
-static struct urb* t150_ff_alloc_urb(struct t150 *t150, const size_t buffer_size)
+static struct urb* t150_ff_alloc_urb(struct t150 *t150, const size_t buffer_size, gfp_t mem_flags)
 {
 	struct urb *urb;
 
-	void *buffer = kzalloc(buffer_size, GFP_KERNEL);
+	void *buffer = kzalloc(buffer_size, mem_flags);
 	if(!buffer)
 		return 0;
 
-	urb = usb_alloc_urb(0, GFP_KERNEL);
+	urb = usb_alloc_urb(0, mem_flags);
 	if(!urb) {
 		kfree(buffer);
 		return 0;
@@ -122,7 +122,7 @@ static void t150_ff_preapre_first(struct ff_first *ff_first, struct ff_effect *e
 		ff_first->attack_length = cpu_to_le16(ff_envelope->attack_length);
 		// @FIXME the attack and fade levels are wrong !
 		ff_first->attack_level  = ff_envelope->attack_level / 0x1fff;
-		ff_first->fade_length = cpu_to_le16(ff_envelope->attack_length);
+		ff_first->fade_length = cpu_to_le16(ff_envelope->fade_length);
 		ff_first->fade_level  = ff_envelope->fade_level / 0x1fff;
 	}
 }
@@ -255,9 +255,9 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 	struct t150 *t150 = input_get_drvdata(dev);
 	int errno = 0;
 
-	struct ff_first ff_first_old, ff_first_new;
-	struct ff_update ff_update_old, ff_update_new;
-	struct ff_commit ff_commit_old, ff_commit_new;
+	struct ff_first ff_first_old = { 0 }, ff_first_new = { 0 };
+	struct ff_update ff_update_old = { 0 }, ff_update_new = { 0 };
+	struct ff_commit ff_commit_old = { 0 }, ff_commit_new = { 0 };
 
 	// No need to re-upload the same effect....
 	if(!T150_FF_BLIND_COMPUTE_EFFECT && old && memcmp(effect, old, sizeof(struct ff_effect)) == 0)
@@ -266,21 +266,21 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 	// If URBs were already allocated we can re-use them....
 	// Alloc first urb
 	if(! t150->update_ffb_urbs[effect->id][0])
-		t150->update_ffb_urbs[effect->id][0] = t150_ff_alloc_urb(t150, sizeof(struct ff_first));
+		t150->update_ffb_urbs[effect->id][0] = t150_ff_alloc_urb(t150, sizeof(struct ff_first), GFP_KERNEL);
 
 	if(! t150->update_ffb_urbs[effect->id][0])
 		return -ENOMEM;
 
 	// Alloc second urb
 	if(! t150->update_ffb_urbs[effect->id][1])
-		t150->update_ffb_urbs[effect->id][1] = t150_ff_alloc_urb(t150, sizeof(struct ff_update));
+		t150->update_ffb_urbs[effect->id][1] = t150_ff_alloc_urb(t150, sizeof(struct ff_update), GFP_KERNEL);
 
 	if(! t150->update_ffb_urbs[effect->id][1])
 		goto free0;
 
 	// Alloc third urb
 	if(! t150->update_ffb_urbs[effect->id][2])
-		t150->update_ffb_urbs[effect->id][2] = t150_ff_alloc_urb(t150, sizeof(struct ff_commit));
+		t150->update_ffb_urbs[effect->id][2] = t150_ff_alloc_urb(t150, sizeof(struct ff_commit), GFP_KERNEL);
 
 	if(! t150->update_ffb_urbs[effect->id][2])
 		goto free1;	
@@ -378,8 +378,8 @@ static int t150_ff_play(struct input_dev *dev, int effect_id, int times)
 	struct ff_change_effect_status *ff_change;
 	int errno;
 
-	// Alloc urb
-	urb = t150_ff_alloc_urb(t150, sizeof(struct ff_change_effect_status));
+	// Alloc urb (called under dev->event_lock spinlock, must use GFP_ATOMIC)
+	urb = t150_ff_alloc_urb(t150, sizeof(struct ff_change_effect_status), GFP_ATOMIC);
 	if(!urb)
 		return -ENOMEM;
 	ff_change = urb->transfer_buffer;
@@ -390,9 +390,11 @@ static int t150_ff_play(struct input_dev *dev, int effect_id, int times)
 	ff_change->times = times ? times : 0x01;
 
 	urb->complete = t150_ff_free_urb;
-	errno = usb_submit_urb(urb, GFP_KERNEL);
-	if(errno)
+	errno = usb_submit_urb(urb, GFP_ATOMIC);
+	if(errno) {
 		hid_err(t150->hid_device, "unable to send URB to play effect n %d, errno %d\n", effect_id ,errno);
+		t150_ff_free_urb(urb);
+	}
 
 	return errno;
 }
@@ -409,21 +411,23 @@ static void t150_ff_set_gain(struct input_dev *dev, uint16_t gain)
 	struct ff_change_gain *ff_change;
 	unsigned long flags;
 
-	urb = t150_ff_alloc_urb(t150, sizeof(struct ff_change_gain));
+	urb = t150_ff_alloc_urb(t150, sizeof(struct ff_change_gain), GFP_ATOMIC);
 	if(!urb)
 		return; // -NOMEM
 
 	ff_change = urb->transfer_buffer;
 
 	ff_change->f0 = 0x43;
-	ff_change->gain = gain;
+	ff_change->gain = DIV_ROUND_CLOSEST((uint32_t)gain * 0x80, 0xffff);
 
 	spin_lock_irqsave(&t150->settings.access_lock, flags);
-	t150->settings.gain = ff_change->gain;
+	t150->settings.gain = gain;
 	spin_unlock_irqrestore(&t150->settings.access_lock, flags);
 
 	urb->complete = t150_ff_free_urb;
-	errno = usb_submit_urb(urb, GFP_KERNEL);
-	if(errno)
+	errno = usb_submit_urb(urb, GFP_ATOMIC);
+	if(errno) {
 		hid_err(t150->hid_device, "unable to send URB to set gain, errno %i\n", errno);
+		t150_ff_free_urb(urb);
+	}
 }

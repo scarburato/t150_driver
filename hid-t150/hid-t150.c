@@ -61,11 +61,12 @@ static inline int t150_constructor(struct t150 *t150,struct hid_device *hid_devi
 	for (i = 0; i < 2; i++) {
 		ep = &interface->cur_altsetting->endpoint[i].desc;
 
-		if (usb_endpoint_xfer_int(ep))
+		if (usb_endpoint_xfer_int(ep)) {
 			if (usb_endpoint_dir_in(ep))
 				ep_irq_in = ep;
 			else
 				ep_irq_out = ep;
+		}
 	}
 
 	if (!ep_irq_in || !ep_irq_out) {
@@ -122,22 +123,21 @@ error0: kfree(t150);
 
 static void t150_remove(struct hid_device *hid_device)
 {
-	struct t150 *t150 = hid_get_drvdata(hid_device);;
+	struct t150 *t150 = hid_get_drvdata(hid_device);
 
-	hid_info(t150->hid_device, "T150RS Wheel removed. Bye\n");
+	hid_info(t150->hid_device, "T150RS/TMX Wheel removed. Bye\n");
 
-	// Force feedback 
+	// Remove sysfs attributes first
+	t150_free_attributes(t150);
+
+	// Stop HID and unregister input device before freeing FFB URBs
+	hid_hw_stop(hid_device);
+
+	// Force feedback cleanup after input device is gone
 	t150_free_ffb(t150);
 
 	// input deregister
 	t150_free_input(t150);
-
-	// sysf free
-	t150_free_attributes(t150);
-
-	// Stop hid
-	hid_hw_close(hid_device);
-	hid_hw_stop(hid_device);
 
 	// t150 free
 	kfree(t150);

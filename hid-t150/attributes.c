@@ -112,7 +112,7 @@ static ssize_t t150_store_range(struct device *dev, struct device_attribute *att
 
 	if(t150->hid_device->product == USB_T150_PRODUCT_ID)
 		dev_max_range = 1080;
-	else if (t150->hid_device->product == USB_TMX_PRODUCT_ID)
+	else
 		dev_max_range = 900;
 
 	if(range < 270)
@@ -137,7 +137,7 @@ static ssize_t t150_show_range(struct device *dev, struct device_attribute *attr
 
 	if(t150->hid_device->product == USB_T150_PRODUCT_ID)
 		dev_max_range = 1080;
-	else if (t150->hid_device->product == USB_TMX_PRODUCT_ID)
+	else
 		dev_max_range = 900;
 
 	spin_lock_irqsave(&t150->settings.access_lock, flags);

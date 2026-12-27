@@ -77,5 +77,5 @@ static inline void printP(uint8_t const *const bytes, const size_t length)
 
 	sprintf(printstr + (6 + length*3),"\n");
 
-	printk(printstr);
+	printk("%s", printstr);
 }

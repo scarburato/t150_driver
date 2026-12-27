@@ -9,8 +9,11 @@ static int t150_set_gain(struct t150 *t150, uint16_t gain)
 	uint8_t *buffer = kzalloc(2, GFP_KERNEL);
 	unsigned long flags;
 
+	if (!buffer)
+		return -ENOMEM;
+
 	buffer[0] = 0x43;
-	buffer[1] = gain;
+	buffer[1] = DIV_ROUND_CLOSEST((uint32_t)gain * 0x80, 0xffff);
 
 	mutex_lock(&t150->lock);
 
@@ -47,6 +50,9 @@ static __always_inline int t150_set_autocenter(struct t150 *t150, uint16_t autoc
 	int errno;
 	unsigned long flags;
 
+	if (!buffer)
+		return -ENOMEM;
+
 	mutex_lock(&t150->lock);
 
 	errno = t150_settings_set40(t150, SET40_RETURN_FORCE, DIV_ROUND_CLOSEST((autocenter_force * 100), 0xffff), buffer);
@@ -73,6 +79,9 @@ static __always_inline int t150_set_enable_autocenter(struct t150 *t150, bool en
 	int errno;
 	unsigned long flags;
 
+	if (!buffer)
+		return -ENOMEM;
+
 	mutex_lock(&t150->lock);
 
 	errno = t150_settings_set40(t150, SET40_USE_RETURN_FORCE, enable, buffer);
@@ -98,6 +107,9 @@ static __always_inline int t150_set_range(struct t150 *t150, uint16_t range)
 	uint8_t *buffer = kzalloc(4, GFP_KERNEL);
 	int errno;
 	unsigned long flags;
+
+	if (!buffer)
+		return -ENOMEM;
 
 	mutex_lock(&t150->lock);
 
@@ -155,6 +167,8 @@ static int t150_setup_task(struct t150 *t150)
 	uint8_t *fw_version;
 
 	fw_version = kzalloc(8, GFP_KERNEL);
+	if (!fw_version)
+		return -ENOMEM;
 
 	// Retrive current version
 	mutex_lock(&t150->lock);
