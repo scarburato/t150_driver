@@ -259,6 +259,9 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 	struct ff_update ff_update_old = { 0 }, ff_update_new = { 0 };
 	struct ff_commit ff_commit_old = { 0 }, ff_commit_new = { 0 };
 
+	if (effect->id < 0 || effect->id >= FF_MAX_EFFECTS)
+		return -EINVAL;
+
 	// No need to re-upload the same effect....
 	if(!T150_FF_BLIND_COMPUTE_EFFECT && old && memcmp(effect, old, sizeof(struct ff_effect)) == 0)
 		return 0;

@@ -4,13 +4,28 @@
  */
 static inline int t150_init_input(struct t150 *t150)
 {
-	struct hid_input *hidinput = list_entry(t150->hid_device->inputs.next, struct hid_input, list);
+	struct hid_input *hidinput;
+
+	if (list_empty(&t150->hid_device->inputs))
+		return -ENODEV;
+
+	hidinput = list_entry(t150->hid_device->inputs.next, struct hid_input, list);
 	t150->joystick = hidinput->input;
 	
 	input_set_drvdata(t150->joystick, t150);
 
 	t150->joystick->open = t150_input_open;
 	t150->joystick->close = t150_input_close;
+
+	/* Clear default hid-input deadzone (flatness) on steering and pedals */
+	if (test_bit(ABS_X, t150->joystick->absbit))
+		input_abs_set_flat(t150->joystick, ABS_X, 0);
+	if (test_bit(ABS_Y, t150->joystick->absbit))
+		input_abs_set_flat(t150->joystick, ABS_Y, 0);
+	if (test_bit(ABS_RZ, t150->joystick->absbit))
+		input_abs_set_flat(t150->joystick, ABS_RZ, 0);
+	if (test_bit(ABS_THROTTLE, t150->joystick->absbit))
+		input_abs_set_flat(t150->joystick, ABS_THROTTLE, 0);
 
 	return 0;
 }
