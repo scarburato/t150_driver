@@ -147,7 +147,7 @@ static void t150_ff_prepare_update(struct ff_update *ff_update, struct ff_effect
 
 		ff_update->effect.periodic.magnitude = word_high(effect->u.periodic.magnitude);
 		ff_update->effect.periodic.offset = word_high(effect->u.periodic.offset);
-		ff_update->effect.periodic.phase = effect->u.periodic.phase / ( (360*100) / 0xff) ; // Check if correct
+		ff_update->effect.periodic.phase = word_high(effect->u.periodic.phase);
 		ff_update->effect.periodic.period = cpu_to_le16(effect->u.periodic.period);
 		break;
 	case FF_CONSTANT:
@@ -166,10 +166,10 @@ static void t150_ff_prepare_update(struct ff_update *ff_update, struct ff_effect
 		ff_update->effect.condition.left_coeff = effect->u.condition[0].left_coeff / 0x147;
 
 		ff_update->effect.condition.center = cpu_to_le16(
-			effect->u.condition[0].center / (0x7fff / 0x01f4) 
+			clamp_t(int, effect->u.condition[0].center / (0x7fff / 0x01f4), -500, 500)
 		);
 		ff_update->effect.condition.deadband = cpu_to_le16(
-			effect->u.condition[0].deadband / (0xffff /0x03e8)
+			clamp_t(int, effect->u.condition[0].deadband / (0xffff / 0x03e8), 0, 1000)
 		);
 
 		ff_update->effect.condition.right_sat = effect->u.condition[0].right_saturation / 0x030c;
@@ -182,10 +182,10 @@ static void t150_ff_prepare_update(struct ff_update *ff_update, struct ff_effect
 		ff_update->effect.condition.left_coeff = effect->u.condition[0].left_coeff / 0x147;
 
 		ff_update->effect.condition.center = cpu_to_le16(
-			effect->u.condition[0].center / (0x7fff / 0x01f4) 
+			clamp_t(int, effect->u.condition[0].center / (0x7fff / 0x01f4), -500, 500)
 		);
 		ff_update->effect.condition.deadband = cpu_to_le16(
-			effect->u.condition[0].deadband / (0xffff /0x03e8)
+			clamp_t(int, effect->u.condition[0].deadband / (0xffff / 0x03e8), 0, 1000)
 		);
 
 		ff_update->effect.condition.right_sat = effect->u.condition[0].right_saturation / 0x028f;
@@ -307,7 +307,7 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 		usb_kill_urb(t150->update_ffb_urbs[effect->id][0]);
 
 		memcpy(t150->update_ffb_urbs[effect->id][0]->transfer_buffer, &ff_first_new, sizeof(struct ff_first));
-		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][0], GFP_ATOMIC);
+		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][0], GFP_KERNEL);
 		if(errno) {
 			hid_err(t150->hid_device, "submitting ffb 0 urb of effect %d, error %d\n", effect->id ,errno);
 			return errno;
@@ -318,7 +318,7 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 		usb_kill_urb(t150->update_ffb_urbs[effect->id][1]);
 
 		memcpy(t150->update_ffb_urbs[effect->id][1]->transfer_buffer, &ff_update_new, sizeof(struct ff_update));
-		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][1], GFP_ATOMIC);
+		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][1], GFP_KERNEL);
 		if(errno) {
 			hid_err(t150->hid_device, "submitting ffb 1 urb of effect %d, error %d\n", effect->id ,errno);
 			return errno;
@@ -329,7 +329,7 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 		usb_kill_urb(t150->update_ffb_urbs[effect->id][2]);
 
 		memcpy(t150->update_ffb_urbs[effect->id][2]->transfer_buffer, &ff_commit_new, sizeof(struct ff_commit));
-		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][2], GFP_ATOMIC);
+		errno = usb_submit_urb(t150->update_ffb_urbs[effect->id][2], GFP_KERNEL);
 		if(errno) {
 			hid_err(t150->hid_device, "submitting ffb 2 urb of effect %d, error %d\n", effect->id ,errno);
 			return errno;
@@ -338,9 +338,11 @@ static int t150_ff_upload(struct input_dev *dev, struct ff_effect *effect, struc
 
 	return 0;
 
-free1:	t150_ff_free_urb(t150->update_ffb_urbs[effect->id][1]);
+free1:	usb_kill_urb(t150->update_ffb_urbs[effect->id][1]);
+	t150_ff_free_urb(t150->update_ffb_urbs[effect->id][1]);
 	t150->update_ffb_urbs[effect->id][1] = 0;
-free0:	t150_ff_free_urb(t150->update_ffb_urbs[effect->id][0]);
+free0:	usb_kill_urb(t150->update_ffb_urbs[effect->id][0]);
+	t150_ff_free_urb(t150->update_ffb_urbs[effect->id][0]);
 	t150->update_ffb_urbs[effect->id][0] = 0;
 	return -ENOMEM;
 }
@@ -381,6 +383,9 @@ static int t150_ff_play(struct input_dev *dev, int effect_id, int times)
 	struct ff_change_effect_status *ff_change;
 	int errno;
 
+	if (effect_id < 0 || effect_id >= FF_MAX_EFFECTS)
+		return -EINVAL;
+
 	// Alloc urb (called under dev->event_lock spinlock, must use GFP_ATOMIC)
 	urb = t150_ff_alloc_urb(t150, sizeof(struct ff_change_effect_status), GFP_ATOMIC);
 	if(!urb)
@@ -390,7 +395,7 @@ static int t150_ff_play(struct input_dev *dev, int effect_id, int times)
 	ff_change->f0 = 0x41;
 	ff_change->id = effect_id;
 	ff_change->mode = times ? 0x41 : 0x00; // Play or stop ?
-	ff_change->times = times ? times : 0x01;
+	ff_change->times = times ? min_t(int, times, 0xff) : 0x01;
 
 	urb->complete = t150_ff_free_urb;
 	errno = usb_submit_urb(urb, GFP_ATOMIC);
