@@ -35,7 +35,6 @@ static inline int t150_constructor(struct t150 *t150,struct hid_device *hid_devi
 	t150->hid_device = hid_device;
 
 	// Saving ref to t150
-	dev_set_drvdata(&t150->usb_device->dev, t150);
 	hid_set_drvdata(hid_device, t150);
 
 	error_code = hid_parse(hid_device);
@@ -58,14 +57,15 @@ static inline int t150_constructor(struct t150 *t150,struct hid_device *hid_devi
 	strlcat(t150->dev_path, "/input0", sizeof(t150->dev_path));
 
 	// From xpad.c
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < interface->cur_altsetting->desc.bNumEndpoints; i++) {
 		ep = &interface->cur_altsetting->endpoint[i].desc;
 
-		if (usb_endpoint_xfer_int(ep))
+		if (usb_endpoint_xfer_int(ep)) {
 			if (usb_endpoint_dir_in(ep))
 				ep_irq_in = ep;
 			else
 				ep_irq_out = ep;
+		}
 	}
 
 	if (!ep_irq_in || !ep_irq_out) {
@@ -122,22 +122,21 @@ error0: kfree(t150);
 
 static void t150_remove(struct hid_device *hid_device)
 {
-	struct t150 *t150 = hid_get_drvdata(hid_device);;
+	struct t150 *t150 = hid_get_drvdata(hid_device);
 
-	hid_info(t150->hid_device, "T150RS Wheel removed. Bye\n");
+	hid_info(t150->hid_device, "T150RS/TMX Wheel removed. Bye\n");
 
-	// Force feedback 
+	// Remove sysfs attributes first
+	t150_free_attributes(t150);
+
+	// Stop HID and unregister input device before freeing FFB URBs
+	hid_hw_stop(hid_device);
+
+	// Force feedback cleanup after input device is gone
 	t150_free_ffb(t150);
 
 	// input deregister
 	t150_free_input(t150);
-
-	// sysf free
-	t150_free_attributes(t150);
-
-	// Stop hid
-	hid_hw_close(hid_device);
-	hid_hw_stop(hid_device);
 
 	// t150 free
 	kfree(t150);
@@ -162,12 +161,42 @@ static struct hid_device_id t150_table[] =
 };
 MODULE_DEVICE_TABLE (hid, t150_table);
 
+#ifdef CONFIG_PM
+static int t150_reset_resume(struct hid_device *hid_device)
+{
+	struct t150 *t150 = hid_get_drvdata(hid_device);
+	uint16_t gain, autocenter_force, range;
+	bool autocenter_enabled;
+	unsigned long flags;
+
+	if (!t150)
+		return 0;
+
+	spin_lock_irqsave(&t150->settings.access_lock, flags);
+	gain = t150->settings.gain;
+	autocenter_enabled = t150->settings.autocenter_enabled;
+	autocenter_force = t150->settings.autocenter_force;
+	range = t150->settings.range;
+	spin_unlock_irqrestore(&t150->settings.access_lock, flags);
+
+	t150_set_gain(t150, gain);
+	t150_set_enable_autocenter(t150, autocenter_enabled);
+	t150_set_autocenter(t150, autocenter_force);
+	t150_set_range(t150, range);
+
+	return 0;
+}
+#endif
+
 static struct hid_driver t150_driver =
 {
 	.name = "hid-t150",
 	.id_table = t150_table,
 	.probe = t150_probe,
 	.remove = t150_remove,
+#ifdef CONFIG_PM
+	.reset_resume = t150_reset_resume,
+#endif
 	.raw_event = t150_update_input
 };
 

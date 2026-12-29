@@ -1,11 +1,11 @@
-#define SETTINGS_TIMEOUT 10
+#define SETTINGS_TIMEOUT 250
 
 typedef uint8_t operation_t;
 #define SET40_RETURN_FORCE		0x03
 #define SET40_USE_RETURN_FORCE		0x04
 #define SET40_RANGE			0x11
 
-struct operation40
+struct __packed operation40
 {
 	uint8_t		code; // MUST BE 0x40
 	operation_t	operation;

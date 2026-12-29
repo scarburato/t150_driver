@@ -28,7 +28,7 @@ static inline int t150_init_attributes(struct t150 *t150)
 
 	return 0;
 
-err4:	device_remove_file(&t150->hid_device->dev, &dev_attr_firmware_version);
+err4:	device_remove_file(&t150->hid_device->dev, &dev_attr_gain);
 err3:	device_remove_file(&t150->hid_device->dev, &dev_attr_range);
 err2:	device_remove_file(&t150->hid_device->dev, &dev_attr_enable_autocenter);
 err1:	device_remove_file(&t150->hid_device->dev, &dev_attr_autocenter);
@@ -51,9 +51,9 @@ static ssize_t t150_store_return_force(struct device *dev, struct device_attribu
 	uint16_t nforce;
 	struct t150 *t150 = dev_get_drvdata(dev);
 
-	// If mallformed input leave...
+	// Reject malformed input
 	if(kstrtou16(buf, 10, &nforce))
-		return count;
+		return -EINVAL;
 
 	t150_set_autocenter(t150, nforce);
 
@@ -79,9 +79,11 @@ static ssize_t t150_store_simulate_return_force(struct device *dev, struct devic
 	bool use;
 	struct t150 *t150 = dev_get_drvdata(dev);
 
-	// If mallformed input leave...
-	if(!kstrtobool(buf, &use))
-		t150_set_enable_autocenter(t150, use);	
+	// Reject malformed input
+	if(kstrtobool(buf, &use))
+		return -EINVAL;
+
+	t150_set_enable_autocenter(t150, use);
 
 	return count;
 }
@@ -106,13 +108,13 @@ static ssize_t t150_store_range(struct device *dev, struct device_attribute *att
 
 	struct t150 *t150 = dev_get_drvdata(dev);
 
-	// If mallformed input leave...
+	// Reject malformed input
 	if(kstrtou16(buf, 10, &range))
-		return count;
+		return -EINVAL;
 
 	if(t150->hid_device->product == USB_T150_PRODUCT_ID)
 		dev_max_range = 1080;
-	else if (t150->hid_device->product == USB_TMX_PRODUCT_ID)
+	else
 		dev_max_range = 900;
 
 	if(range < 270)
@@ -120,7 +122,7 @@ static ssize_t t150_store_range(struct device *dev, struct device_attribute *att
 	else if (range > dev_max_range)
 		range = dev_max_range;
 
-	range = DIV_ROUND_CLOSEST((range * 0xffff), dev_max_range);
+	range = DIV_ROUND_CLOSEST((uint32_t)range * 0xffff, dev_max_range);
 
 	t150_set_range(t150, range);
 
@@ -137,11 +139,11 @@ static ssize_t t150_show_range(struct device *dev, struct device_attribute *attr
 
 	if(t150->hid_device->product == USB_T150_PRODUCT_ID)
 		dev_max_range = 1080;
-	else if (t150->hid_device->product == USB_TMX_PRODUCT_ID)
+	else
 		dev_max_range = 900;
 
 	spin_lock_irqsave(&t150->settings.access_lock, flags);
-	len = sprintf(buf, "%d\n", DIV_ROUND_CLOSEST(t150->settings.range * dev_max_range, 0xffff));
+	len = sprintf(buf, "%d\n", DIV_ROUND_CLOSEST((uint32_t)t150->settings.range * dev_max_range, 0xffff));
 	spin_unlock_irqrestore(&t150->settings.access_lock, flags);
 
 	return len;
@@ -153,9 +155,9 @@ static ssize_t t150_store_ffb_intensity(struct device *dev, struct device_attrib
 	uint16_t nforce;
 	struct t150 *t150 = dev_get_drvdata(dev);
 
-	// If mallformed input leave...
+	// Reject malformed input
 	if(kstrtou16(buf, 10, &nforce))
-		return count;
+		return -EINVAL;
 
 	t150_set_gain(t150, nforce);
 	return count;
@@ -174,7 +176,7 @@ static ssize_t t150_show_ffb_intensity(struct device *dev, struct device_attribu
 	return len;
 }
 
-ssize_t t150_show_fw_version(struct device *dev, struct device_attribute *attr,char * buf )
+static ssize_t t150_show_fw_version(struct device *dev, struct device_attribute *attr,char * buf )
 {
 	int len;
 	struct t150 *t150 = dev_get_drvdata(dev);
